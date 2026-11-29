@@ -159,6 +159,7 @@ Or point the standalone orchestrator directly to the stage-3 directory:
 ```powershell
 python src/process_blender.py `
   --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --skip-existing `
   --blender-path "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
 ```
 
@@ -169,6 +170,8 @@ python src/process_blender.py `
   --source "D:\03_Gotowe_Pod_Godota\medival" `
   --limit 5
 ```
+
+Use `--skip-existing` to resume from the aggregate report. It reuses a prior result only when the stage-3 path, Blender version, source-file size, and output GLB (for successful models) still match.
 
 Preview without processing:
 

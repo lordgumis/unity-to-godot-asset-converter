@@ -129,9 +129,17 @@ def test_blender_stage_preserves_stage3_and_copies_assets(tmp_path):
             source, root=tmp_path, blender_path=str(blender)
         )
 
+    with patch("process_blender.subprocess.run", side_effect=fake_run) as run:
+        resumed, resumed_output = process_package(
+            source, root=tmp_path, blender_path=str(blender), skip_existing=True
+        )
+
     assert model.read_bytes() == original_model
     assert (output / "models" / "small.glb").exists()
     assert (output / "textures" / "small_albedo.png").read_bytes() == b"png"
     assert (output / "preview_sheet.png").exists()
     assert report["summary"]["processed"] == 1
     assert (output / "blender_optimization_report.json").exists()
+    assert resumed_output == output
+    assert resumed["summary"]["processed"] == 1
+    assert run.call_count == 1
