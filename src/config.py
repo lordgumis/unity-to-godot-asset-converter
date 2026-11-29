@@ -28,6 +28,7 @@ def configure(root=None):
         "DIR_RAW": root / "02_Wypakowane_Raw",
         "DIR_READY": root / "03_Gotowe_Pod_Godota",
         "DIR_POST_BLENDER": root / "04_Pliki_Do_Godota_Post_Blender",
+        "DIR_HIGH_DETAIL": root / "05_Pliki_Do_Godota_Post_Blender_High_Detail",
         "BLENDER_EXE": blender,
         "FBX2GLTF_EXE": os.getenv("FBX2GLTF_EXE"),
     }

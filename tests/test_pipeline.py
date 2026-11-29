@@ -17,6 +17,7 @@ from optimize_for_godot import (
 from unpack_unity import unpack
 from optimize_for_godot import optimize
 from process_blender import process_package
+from process_blender_high_detail import process_package as process_high_detail_package
 
 
 def test_token_classification():
@@ -143,3 +144,39 @@ def test_blender_stage_preserves_stage3_and_copies_assets(tmp_path):
     assert resumed_output == output
     assert resumed["summary"]["processed"] == 1
     assert run.call_count == 1
+
+
+def test_high_detail_stage_uses_three_times_limits_and_separate_folder(tmp_path):
+    source = tmp_path / "03_Gotowe_Pod_Godota" / "sample"
+    (source / "models").mkdir(parents=True)
+    model = source / "models" / "wall.fbx"
+    model.write_bytes(b"synthetic-fbx")
+    blender = tmp_path / "blender.exe"
+    blender.write_bytes(b"stub")
+
+    def fake_run(command, **kwargs):
+        if "--python-expr" in command:
+            return subprocess.CompletedProcess(command, 0, "BLENDER_VERSION=5.3.0\n", "")
+        args = command[command.index("--") + 1:]
+        assert args[3:5] == ["45000", "9000"]
+        report_path = Path(args[2])
+        report_path.write_text(json.dumps({
+            "source_file": model.name,
+            "original_size_bytes": model.stat().st_size,
+            "target_size_bytes": 64,
+            "status": "processed",
+            "skipped_demo_scene": False,
+        }), encoding="utf-8")
+        Path(args[1]).write_bytes(b"glb")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with patch("process_blender.subprocess.run", side_effect=fake_run):
+        report, output = process_high_detail_package(
+            source, root=tmp_path, blender_path=str(blender)
+        )
+
+    assert output == tmp_path / "05_Pliki_Do_Godota_Post_Blender_High_Detail" / "sample"
+    assert report["profile"] == "high_detail_3x"
+    assert report["limits"]["architecture_triangles"] == 45000
+    assert report["limits"]["props_triangles"] == 9000
+    assert (output / "models" / "wall.glb").exists()

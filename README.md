@@ -110,12 +110,15 @@ D:\01_Zrodla\
 D:\02_Wypakowane_Raw\<package>\
 D:\03_Gotowe_Pod_Godota\<package>\
 D:\04_Pliki_Do_Godota_Post_Blender\<package>\
+D:\05_Pliki_Do_Godota_Post_Blender_High_Detail\<package>\
 %APPDATA%\Unity\Asset Store-5.x\
 ```
 
 Stage 3 is the preserved pre-geometry-optimization backup. Stage 4 reads stage 3 only and writes separate `.glb` models, copied PNG textures and preview sheets, plus `blender_optimization_report.json`.
 
 Stage 4 geometry targets are 15,000 triangles for architecture and 3,000 for props. Files are skipped as demo scenes only when their names contain explicit `demo`, `example`, `showcase`, `overview`, `scene`, `map` or `collection` tokens. The 400,000-triangle threshold is reported as a large-mesh warning; it does not prevent Decimate from reducing a usable named asset. Blender's collapse modifier may be unable to reach the exact target on highly disconnected/non-manifold geometry; such GLBs are retained but explicitly marked `processed_limit_exceeded` in the report. Skinned/armature models are exported without Decimate to protect their deformation.
+
+Stage 5 is an independent high-detail alternative generated from the original stage-3 FBX files, not from already-decimated stage 4 models. It uses three-times-higher geometry targets (45,000 architecture / 9,000 props) and writes to `05_Pliki_Do_Godota_Post_Blender_High_Detail`. Models already below their selected target are exported without Decimate, so simple low-poly assets such as barrels retain their original mesh detail.
 
 Override the root for testing or for another disk:
 
@@ -169,6 +172,14 @@ For a quick check, process only the five largest FBX files:
 python src/process_blender.py `
   --source "D:\03_Gotowe_Pod_Godota\medival" `
   --limit 5
+```
+
+Create the high-detail alternative:
+
+```powershell
+python src/process_blender_high_detail.py `
+  --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --skip-existing
 ```
 
 Use `--skip-existing` to resume from the aggregate report. It reuses a prior result only when the stage-3 path, Blender version, source-file size, and output GLB (for successful models) still match.

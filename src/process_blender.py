@@ -28,7 +28,17 @@ def blender_version(blender):
     )
 
 
-def process_package(source, root=None, blender_path=None, limit=None, skip_existing=False):
+def process_package(
+    source,
+    root=None,
+    blender_path=None,
+    limit=None,
+    skip_existing=False,
+    output_dir_key="DIR_POST_BLENDER",
+    max_tris_architecture=MAX_TRIS_ARCHITECTURE,
+    max_tris_props=MAX_TRIS_PROPS,
+    profile="mobile",
+):
     source = Path(source).resolve()
     config = configure(root)
     ready_root = config["DIR_READY"].resolve()
@@ -50,7 +60,7 @@ def process_package(source, root=None, blender_path=None, limit=None, skip_exist
             "or pass --blender-path."
         )
 
-    output = config["DIR_POST_BLENDER"] / source.name
+    output = config[output_dir_key] / source.name
     models_out = output / "models"
     textures_out = output / "textures"
     aggregate_report_path = output / "blender_optimization_report.json"
@@ -110,7 +120,7 @@ def process_package(source, root=None, blender_path=None, limit=None, skip_exist
                 str(blender), "--background", "--factory-startup",
                 "--python", str(worker), "--",
                 str(model), str(output_model), str(report_path),
-                str(MAX_TRIS_ARCHITECTURE), str(MAX_TRIS_PROPS),
+                str(max_tris_architecture), str(max_tris_props),
                 str(DEMO_SCENE_TRIS_THRESHOLD),
             ]
             result = subprocess.run(command, capture_output=True, text=True)
@@ -139,12 +149,13 @@ def process_package(source, root=None, blender_path=None, limit=None, skip_exist
 
     records = [records_by_name[model.name] for model in models]
     report = {
+        "profile": profile,
         "blender_version": current_blender_version,
         "source_directory": str(source),
         "output_directory": str(output),
         "limits": {
-            "architecture_triangles": MAX_TRIS_ARCHITECTURE,
-            "props_triangles": MAX_TRIS_PROPS,
+            "architecture_triangles": max_tris_architecture,
+            "props_triangles": max_tris_props,
             "demo_scene_triangles": DEMO_SCENE_TRIS_THRESHOLD,
         },
         "skip_policy": (
