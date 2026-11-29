@@ -15,6 +15,7 @@ The converter extracts Unity `.unitypackage` archives without a Unity Editor ins
 - Optionally flips the normal map green channel for Unreal Engine exports
 - Keeps or converts supported models: FBX, GLB, GLTF and OBJ
 - Converts FBX/GLTF/OBJ to GLB with Blender or FBX2glTF when available
+- Runs a separate Blender 5.3 geometry-optimization stage for mobile-ready GLB files
 - Filters collision meshes and Unity/Unreal demo, scene and documentation files
 - Creates paginated 256-pixel preview sheets
 - Writes model, texture, material and disk-saving information to `manifest.json`
@@ -72,10 +73,14 @@ If `python` is not available from PATH, install Python 3.12 from the Microsoft S
 
 ## Blender setup
 
-Blender is optional. Without it, the pipeline keeps supported original models such as FBX and prints a warning.
+Blender 5.3 is required for stage 4, which exports optimized GLB models. It is optional only for the earlier stage-3 conversion path; without it, that stage keeps supported original models such as FBX and prints a warning.
+
+The converter looks for Blender in `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`, other `C:\Program Files\Blender Foundation\` version folders, and `PATH`. Override detection using `--blender-path` or `BLENDER_EXE`.
+
+Install Blender 5.3 from the [official Blender downloads page](https://www.blender.org/download/). No add-ons or Blender Python packages need to be installed; Blender's bundled Python runs the worker script.
 
 ```powershell
-$env:BLENDER_EXE = "C:\Program Files\Blender Foundation\Blender 4.3\blender.exe"
+$env:BLENDER_EXE = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
 ```
 
 Or set the persistent environment variable:
@@ -83,7 +88,7 @@ Or set the persistent environment variable:
 ```powershell
 [Environment]::SetEnvironmentVariable(
     "BLENDER_EXE",
-    "C:\Program Files\Blender Foundation\Blender 4.3\blender.exe",
+    "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe",
     "User"
 )
 ```
@@ -104,8 +109,13 @@ D:\01_Zrodla\
   Unreal_Exported\<package>\
 D:\02_Wypakowane_Raw\<package>\
 D:\03_Gotowe_Pod_Godota\<package>\
+D:\04_Pliki_Do_Godota_Post_Blender\<package>\
 %APPDATA%\Unity\Asset Store-5.x\
 ```
+
+Stage 3 is the preserved pre-geometry-optimization backup. Stage 4 reads stage 3 only and writes separate `.glb` models, copied PNG textures and preview sheets, plus `blender_optimization_report.json`.
+
+Stage 4 geometry targets are 15,000 triangles for architecture and 3,000 for props. Files are skipped as demo scenes only when their names contain explicit `demo`, `example`, `showcase`, `overview`, `scene`, `map` or `collection` tokens. The 400,000-triangle threshold is reported as a large-mesh warning; it does not prevent Decimate from reducing a usable named asset. Blender's collapse modifier may be unable to reach the exact target on highly disconnected/non-manifold geometry; such GLBs are retained but explicitly marked `processed_limit_exceeded` in the report. Skinned/armature models are exported without Decimate to protect their deformation.
 
 Override the root for testing or for another disk:
 
@@ -138,6 +148,28 @@ Process Unity cache and manually copied Unity sources:
 python src/run_pipeline.py --batch-all
 ```
 
+Run stage 4 on an already-generated stage-3 package:
+
+```powershell
+python src/run_pipeline.py --step-blender --package medival
+```
+
+Or point the standalone orchestrator directly to the stage-3 directory:
+
+```powershell
+python src/process_blender.py `
+  --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --blender-path "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
+```
+
+For a quick check, process only the five largest FBX files:
+
+```powershell
+python src/process_blender.py `
+  --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --limit 5
+```
+
 Preview without processing:
 
 ```powershell
@@ -162,6 +194,11 @@ python src/run_pipeline.py --batch-all --dry-run
 | `--repack-orm` | Enable Unity ORM channel repacking |
 | `--no-repack-orm` | Disable ORM repacking |
 | `--pot` | Round texture dimensions to powers of two |
+| `--step-blender` | Run stage 4 after a package run, or by itself with `--package` |
+| `--package NAME` | Select an existing stage-3 package for `--step-blender` |
+| `--blender-path PATH` | Override the detected Blender executable |
+
+`--batch-all` now performs stage 3 followed by stage 4 for each discovered package. Stage 4 can also be run on its own without re-extracting or re-optimizing the original source.
 
 ## Texture rules
 

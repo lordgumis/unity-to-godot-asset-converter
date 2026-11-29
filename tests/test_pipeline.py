@@ -1,18 +1,22 @@
 import io
 import json
 import tarfile
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
 import sys
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from config import is_demo_scene_name
 from optimize_for_godot import (
     classify_texture, detect_map, flip_normal_green, split_tokens,
 )
 from unpack_unity import unpack
 from optimize_for_godot import optimize
+from process_blender import process_package
 
 
 def test_token_classification():
@@ -20,6 +24,13 @@ def test_token_classification():
     assert classify_texture(Path("Buildings/wall_low.png"))[0] == "architecture"
     assert classify_texture(Path("Props/StreetTree.png"))[0] == "props"
     assert classify_texture(Path("wallpaper.png"))[0] == "props"
+
+
+def test_demo_scene_detection_uses_explicit_name_tokens():
+    assert is_demo_scene_name("SM_DemoMap_Overview.fbx")
+    assert is_demo_scene_name("CastleCollection.fbx")
+    assert not is_demo_scene_name("SM_MERGED_CurtainWall_11.FBX")
+    assert not is_demo_scene_name("SM_DockWall_4x8_01_Splines_21.fbx")
 
 
 def test_map_names():
@@ -80,3 +91,47 @@ def test_unity_unpack_and_optimize(tmp_path):
     assert (output / "manifest.json").exists()
     assert (output / "preview_sheet.png").exists()
     assert manifest["textures"]
+
+
+def test_blender_stage_preserves_stage3_and_copies_assets(tmp_path):
+    source = tmp_path / "03_Gotowe_Pod_Godota" / "sample"
+    (source / "models").mkdir(parents=True)
+    (source / "textures").mkdir()
+    model = source / "models" / "small.fbx"
+    model.write_bytes(b"synthetic-fbx")
+    (source / "textures" / "small_albedo.png").write_bytes(b"png")
+    (source / "preview_sheet.png").write_bytes(b"preview")
+    original_model = model.read_bytes()
+    blender = tmp_path / "blender.exe"
+    blender.write_bytes(b"stub")
+
+    def fake_run(command, **kwargs):
+        if "--python-expr" in command:
+            return subprocess.CompletedProcess(command, 0, "BLENDER_VERSION=5.3.0\n", "")
+        args = command[command.index("--") + 1:]
+        report_path = Path(args[2])
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps({
+            "source_file": "small.fbx",
+            "output_file": "small.glb",
+            "original_triangles": 100,
+            "target_triangles": 100,
+            "original_size_bytes": len(original_model),
+            "target_size_bytes": 64,
+            "skipped_demo_scene": False,
+            "status": "processed",
+        }), encoding="utf-8")
+        Path(args[1]).write_bytes(b"glb")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with patch("process_blender.subprocess.run", side_effect=fake_run):
+        report, output = process_package(
+            source, root=tmp_path, blender_path=str(blender)
+        )
+
+    assert model.read_bytes() == original_model
+    assert (output / "models" / "small.glb").exists()
+    assert (output / "textures" / "small_albedo.png").read_bytes() == b"png"
+    assert (output / "preview_sheet.png").exists()
+    assert report["summary"]["processed"] == 1
+    assert (output / "blender_optimization_report.json").exists()
