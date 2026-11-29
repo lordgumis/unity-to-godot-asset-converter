@@ -1,0 +1,11 @@
+[project]
+name = "unity-to-godot-asset-converter"
+version = "1.0.0"
+description = "Convert Unity and Unreal Engine 3D assets into mobile-friendly Godot 4 projects"
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

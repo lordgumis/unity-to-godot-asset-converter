@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+test_workspace/
+.pytest_cache/
+*.log
+*.tmp
+*.done
