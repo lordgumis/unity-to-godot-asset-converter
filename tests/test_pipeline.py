@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tarfile
 import subprocess
 from pathlib import Path
@@ -10,7 +11,7 @@ from PIL import Image
 import sys
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
-from config import is_demo_scene_name
+from config import is_demo_scene_name, resolve_root
 from optimize_for_godot import (
     classify_texture, detect_map, flip_normal_green, split_tokens,
 )
@@ -32,6 +33,15 @@ def test_demo_scene_detection_uses_explicit_name_tokens():
     assert is_demo_scene_name("CastleCollection.fbx")
     assert not is_demo_scene_name("SM_MERGED_CurtainWall_11.FBX")
     assert not is_demo_scene_name("SM_DockWall_4x8_01_Splines_21.fbx")
+
+
+def test_default_pipeline_root_and_overrides(tmp_path):
+    with patch.dict(os.environ, {"PIPELINE_ROOT": ""}):
+        assert resolve_root() == Path(r"D:\GAME_DEVELOPMENT\ASSETS_3D")
+        assert resolve_root(str(tmp_path)) == tmp_path.resolve()
+
+    with patch.dict(os.environ, {"PIPELINE_ROOT": str(tmp_path)}):
+        assert resolve_root() == tmp_path.resolve()
 
 
 def test_map_names():
