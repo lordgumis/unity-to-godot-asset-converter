@@ -29,7 +29,7 @@ Godot converts PNG textures again during import for ETC2/ASTC. This pipeline's P
 Example output:
 
 ```text
-D:\03_Gotowe_Pod_Godota\<package>\
+D:\GAME_DEVELOPMENT\ASSETS_3D\03_Gotowe_Pod_Godota\<package>\
 ├── models\
 ├── textures\
 │   └── *.png
@@ -101,16 +101,16 @@ $env:FBX2GLTF_EXE = "C:\Tools\FBX2glTF.exe"
 
 ## Directory layout
 
-With `D:\` as the root, the default layout is:
+The default pipeline root is `D:\GAME_DEVELOPMENT\ASSETS_3D`. The numbered folders are created under it:
 
 ```text
-D:\01_Zrodla\
+D:\GAME_DEVELOPMENT\ASSETS_3D\01_Zrodla\
   Unity\
   Unreal_Exported\<package>\
-D:\02_Wypakowane_Raw\<package>\
-D:\03_Gotowe_Pod_Godota\<package>\
-D:\04_Pliki_Do_Godota_Post_Blender\<package>\
-D:\05_Pliki_Do_Godota_Post_Blender_High_Detail\<package>\
+D:\GAME_DEVELOPMENT\ASSETS_3D\02_Wypakowane_Raw\<package>\
+D:\GAME_DEVELOPMENT\ASSETS_3D\03_Gotowe_Pod_Godota\<package>\
+D:\GAME_DEVELOPMENT\ASSETS_3D\04_Pliki_Do_Godota_Post_Blender\<package>\
+D:\GAME_DEVELOPMENT\ASSETS_3D\05_Pliki_Do_Godota_Post_Blender_High_Detail\<package>\
 %APPDATA%\Unity\Asset Store-5.x\
 ```
 
@@ -120,7 +120,7 @@ Stage 4 geometry targets are 15,000 triangles for architecture and 3,000 for pro
 
 Stage 5 is an independent high-detail alternative generated from the original stage-3 FBX files, not from already-decimated stage 4 models. It uses three-times-higher geometry targets (45,000 architecture / 9,000 props) and writes to `05_Pliki_Do_Godota_Post_Blender_High_Detail`. Models already below their selected target are exported without Decimate, so simple low-poly assets such as barrels retain their original mesh detail.
 
-Override the root for testing or for another disk:
+Existing pipeline folders are not moved automatically. To keep using the previous layout directly under `D:\`, pass `--root "D:\"`. Override the root for testing or another location:
 
 ```powershell
 python src/run_pipeline.py --root "C:\AssetPipeline" --batch-all
@@ -134,7 +134,7 @@ Process one Unity package:
 
 ```powershell
 python src/run_pipeline.py `
-  --unity-file "D:\01_Zrodla\Unity\DarkHalls.unitypackage" `
+  --unity-file "D:\GAME_DEVELOPMENT\ASSETS_3D\01_Zrodla\Unity\DarkHalls.unitypackage" `
   --force
 ```
 
@@ -142,7 +142,7 @@ Process one Unreal Engine bulk export:
 
 ```powershell
 python src/run_pipeline.py `
-  --ue-dir "D:\01_Zrodla\Unreal_Exported\UltimateAnimalBundle"
+  --ue-dir "D:\GAME_DEVELOPMENT\ASSETS_3D\01_Zrodla\Unreal_Exported\UltimateAnimalBundle"
 ```
 
 Process Unity cache and manually copied Unity sources:
@@ -161,7 +161,7 @@ Or point the standalone orchestrator directly to the stage-3 directory:
 
 ```powershell
 python src/process_blender.py `
-  --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --source "D:\GAME_DEVELOPMENT\ASSETS_3D\03_Gotowe_Pod_Godota\medival" `
   --skip-existing `
   --blender-path "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
 ```
@@ -170,7 +170,7 @@ For a quick check, process only the five largest FBX files:
 
 ```powershell
 python src/process_blender.py `
-  --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --source "D:\GAME_DEVELOPMENT\ASSETS_3D\03_Gotowe_Pod_Godota\medival" `
   --limit 5
 ```
 
@@ -178,7 +178,7 @@ Create the high-detail alternative:
 
 ```powershell
 python src/process_blender_high_detail.py `
-  --source "D:\03_Gotowe_Pod_Godota\medival" `
+  --source "D:\GAME_DEVELOPMENT\ASSETS_3D\03_Gotowe_Pod_Godota\medival" `
   --skip-existing
 ```
 

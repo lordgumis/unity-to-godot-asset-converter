@@ -12,9 +12,7 @@ def resolve_root(root=None):
         return Path(root).expanduser().resolve()
     if os.getenv("PIPELINE_ROOT"):
         return Path(os.getenv("PIPELINE_ROOT")).expanduser().resolve()
-    if Path("D:\\").exists():
-        return Path("D:\\")
-    return Path("./test_workspace").resolve()
+    return Path(r"D:\GAME_DEVELOPMENT\ASSETS_3D")
 
 
 def configure(root=None):
