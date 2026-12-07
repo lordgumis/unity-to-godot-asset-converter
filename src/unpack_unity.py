@@ -4,8 +4,11 @@ import json
 import tarfile
 from pathlib import Path
 
-from config import (IGNORE_EXTS, SKIP_FOLDERS, configure)
-from safe_paths import safe_relative_path, windows_long_path
+from config import (IGNORE_EXTS, PIPELINE_VERSION, SKIP_FOLDERS, configure, package_slug)
+from safe_paths import (
+    ensure_directory, path_exists, read_text, safe_relative_path,
+    windows_long_path, write_text,
+)
 
 
 def sha256(path):
@@ -20,7 +23,7 @@ def package_name(path):
     return path.stem
 
 
-def pass_index(tar, output, guid_index):
+def pass_index(tar, guid_index):
     for member in tar:
         posix = member.name.replace("\\", "/")
         marker = "/pathname"
@@ -48,52 +51,68 @@ def should_skip(pathname):
 def unpack(package, raw_root, force=False):
     package = Path(package).resolve()
     raw_root = Path(raw_root)
-    output = raw_root / package_name(package)
-    output.mkdir(parents=True, exist_ok=True)
+    original_name = package_name(package)
+    folder_name = package_slug(original_name)
+    output = raw_root / folder_name
+    if path_exists(output):
+        existing_name = None
+        done_meta = output / ".done"
+        if path_exists(done_meta):
+            try:
+                existing_name = json.loads(read_text(done_meta)).get("original_name")
+            except (json.JSONDecodeError, OSError):
+                existing_name = None
+        if existing_name and existing_name != original_name:
+            digest = hashlib.sha1(original_name.encode("utf-8")).hexdigest()[:6]
+            folder_name = f"{folder_name}_{digest}"
+            output = raw_root / folder_name
+    ensure_directory(output)
     hash_value = sha256(package)
     done = output / ".done"
-    if not force and done.exists():
+    if not force and path_exists(done):
         try:
-            if json.loads(done.read_text(encoding="utf-8")).get("sha256") == hash_value:
+            if json.loads(read_text(done)).get("sha256") == hash_value:
                 return output, False
         except (json.JSONDecodeError, OSError):
             pass
 
     guid_index = {}
     with tarfile.open(windows_long_path(package), "r:*") as tar:
-        pass_index(tar, output, guid_index)
-        (output / "guid_index.json").write_text(
-            json.dumps(guid_index, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        tar = tarfile.open(windows_long_path(package), "r:*")
-        try:
-            for member in tar:
-                posix = member.name.replace("\\", "/")
-                if not posix.endswith("/asset") or not member.isfile():
-                    continue
-                parts = posix.split("/")
-                guid = parts[-2]
-                pathname = guid_index.get(guid)
-                if not pathname or should_skip(pathname):
-                    continue
-                rel = safe_relative_path(pathname)
-                if rel is None:
-                    continue
-                dest = output / str(rel)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                source = tar.extractfile(member)
-                if source is None:
-                    continue
-                with open(windows_long_path(dest), "wb") as target:
-                    while True:
-                        chunk = source.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        target.write(chunk)
-        finally:
-            tar.close()
+        pass_index(tar, guid_index)
+    write_text(
+        output / "guid_index.json",
+        json.dumps(guid_index, ensure_ascii=False, indent=2),
+    )
+    with tarfile.open(windows_long_path(package), "r:*") as tar:
+        for member in tar:
+            posix = member.name.replace("\\", "/")
+            if not posix.endswith("/asset") or not member.isfile():
+                continue
+            parts = posix.split("/")
+            guid = parts[-2]
+            pathname = guid_index.get(guid)
+            if not pathname or should_skip(pathname):
+                continue
+            rel = safe_relative_path(pathname)
+            if rel is None:
+                continue
+            dest = output / str(rel)
+            ensure_directory(dest.parent)
+            source = tar.extractfile(member)
+            if source is None:
+                continue
+            with open(windows_long_path(dest), "wb") as target:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    target.write(chunk)
 
-    done.write_text(json.dumps({"sha256": hash_value, "version": "1.0.0"}), encoding="utf-8")
+    write_text(done, json.dumps({
+        "sha256": hash_value,
+        "version": PIPELINE_VERSION,
+        "original_name": original_name,
+    }))
     return output, True
 
 

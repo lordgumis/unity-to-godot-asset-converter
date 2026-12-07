@@ -66,8 +66,14 @@ TEXTURE_EXTS = {".png", ".tga", ".jpg", ".jpeg", ".tif", ".tiff", ".psd"}
 IGNORE_EXTS = {".prefab", ".unity", ".asset", ".cs", ".shader", ".controller", ".anim", ".uasset", ".umap"}
 SKIP_FOLDERS = {"demo", "sample", "samples", "example", "examples", "scenes", "documentation", "docs"}
 
-ARCH_TOKENS = {"building", "wall", "roof", "castle", "house", "temple", "floor", "ground", "terrain", "landscape"}
+ARCH_TOKENS = {
+    "building", "buildings", "wall", "walls", "roof", "roofs", "castle", "castles",
+    "house", "houses", "temple", "temples", "floor", "floors", "ground", "terrain",
+    "landscape", "architecture",
+}
 PROP_TOKENS = {"prop", "tree", "grass", "rock", "animal", "creature", "weapon", "barrel", "furniture", "decal"}
+ARCH_TEXTURE_LIMIT = 1024
+PROP_TEXTURE_LIMIT = 512
 MAX_TRIS_ARCHITECTURE = 15000
 MAX_TRIS_PROPS = 3000
 DEMO_SCENE_TRIS_THRESHOLD = 400000
@@ -77,8 +83,30 @@ DEMO_SCENE_NAME_TOKENS = {
 }
 
 
+def tokenize_name(text):
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(text))
+    return set(re.findall(r"[a-z]+|[0-9]+", normalized.lower()))
+
+
 def is_demo_scene_name(path):
-    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", Path(path).stem)
-    tokens = set(re.findall(r"[a-z]+|[0-9]+", normalized.lower()))
-    return bool(tokens & DEMO_SCENE_NAME_TOKENS)
+    return bool(tokenize_name(Path(path).stem) & DEMO_SCENE_NAME_TOKENS)
+
+
+def package_slug(name, max_length=40):
+    """Build a short, readable, filesystem-friendly package folder name.
+
+    Repeated words are dropped (``Modular Haunted House Modular House ...``
+    becomes ``modular_haunted_house_home``) so stage paths stay short.
+    """
+    tokens = re.findall(r"[a-z0-9]+", str(name).lower())
+    seen = set()
+    ordered = []
+    for token in tokens:
+        if token not in seen:
+            seen.add(token)
+            ordered.append(token)
+    slug = "_".join(ordered) or "package"
+    if len(slug) > max_length:
+        slug = slug[:max_length].rstrip("_")
+    return slug or "package"
 

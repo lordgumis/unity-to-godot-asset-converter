@@ -14,7 +14,7 @@ if suffix == ".fbx":
 elif suffix == ".gltf":
     bpy.ops.import_scene.gltf(filepath=str(src))
 elif suffix == ".obj":
-    bpy.ops.import_scene.obj(filepath=str(src))
+    bpy.ops.wm.obj_import(filepath=str(src))
 elif suffix == ".glb":
     bpy.ops.import_scene.gltf(filepath=str(src))
 else:
@@ -24,5 +24,5 @@ dst.parent.mkdir(parents=True, exist_ok=True)
 bpy.ops.export_scene.gltf(
     filepath=str(dst),
     export_format="GLB",
-    export_images=False,
+    export_image_format="NONE",
 )

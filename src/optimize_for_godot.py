@@ -1,73 +1,56 @@
 import argparse
-import hashlib
 import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from PIL import Image
 
 from config import (
-    ARCH_TOKENS, PROP_TOKENS, PIPELINE_VERSION, MODEL_EXTS, TEXTURE_EXTS,
-    SKIP_FOLDERS, configure,
+    ARCH_TEXTURE_LIMIT, ARCH_TOKENS, PIPELINE_VERSION, PROP_TEXTURE_LIMIT,
+    MODEL_EXTS, TEXTURE_EXTS, configure, package_slug, tokenize_name,
 )
-from safe_paths import unique_name, windows_long_path
+from safe_paths import (
+    ensure_directory, file_size, move_file, path_exists, remove_tree, unique_name,
+    windows_long_path,
+)
 
 
 def split_tokens(text):
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", text)
-    tokens = re.findall(r"[A-Za-z]+|[0-9]+", text.lower())
-    return set(tokens)
+    return tokenize_name(text)
 
 
 def classify_texture(path):
     tokens = split_tokens(str(path))
     if tokens & ARCH_TOKENS:
-        return "architecture", 1024
-    return "props", 512
+        return "architecture", ARCH_TEXTURE_LIMIT
+    return "props", PROP_TEXTURE_LIMIT
 
 
 def detect_map(path):
-    lower = path.stem.lower()
-    suffixes = [
-        ("basecolor", "_basecolor"), ("albedo", "_albedo"),
-        ("normal", "_normal"), ("normal", "_normalmap"), ("normal", "_n"),
-        ("orm", "_aorm"), ("orm", "_orm"), ("orm", "_channelmap"),
-        ("metallic", "_metallicsmoothness"), ("metallic", "_metallic"), ("metallic", "_m"),
-        ("roughness", "_roughness"), ("roughness", "_r"),
-        ("ao", "_occlusion"), ("ao", "_ao"),
-        ("emission", "_emission"),
-    ]
+    stem = path.stem.lower()
     variants = [
-        ("albedo", ("_bc", "_basecolor", "_albedo", "_diffuse", "_maintex", "_d")),
-        ("normal", ("_n", "_normal", "_normalmap", "_bump")),
-        ("orm", ("_orm", "_aorm", "_channelmap")),
-        ("metallic", ("_m", "_metallic", "_metallicsmoothness")),
-        ("roughness", ("_r", "_roughness")),
-        ("ao", ("_ao", "_occlusion")),
-        ("emission", ("_emission",)),
+        ("albedo", ("bc", "basecolor", "albedo", "diffuse", "maintex", "d")),
+        ("normal", ("normal", "normalmap", "bump", "n")),
+        ("orm", ("orm", "aorm", "channelmap")),
+        ("metallic", ("metallic", "metallicsmoothness", "m")),
+        ("roughness", ("roughness", "r")),
+        ("ao", ("ao", "occlusion")),
+        ("emission", ("emission",)),
     ]
     for kind, needles in variants:
-        if any(lower.endswith(n) or lower.endswith(n.replace("_", "")) for n in needles):
-            return kind
+        for needle in needles:
+            # Short suffixes are ambiguous (e.g. "Terrain" ends with "n"), so
+            # require an explicit separator; longer names may match bare.
+            if len(needle) <= 2:
+                if stem.endswith("_" + needle) or stem.endswith("-" + needle):
+                    return kind
+            elif (stem.endswith(needle) or stem.endswith("_" + needle)
+                  or stem.endswith("-" + needle)):
+                return kind
     return "unknown"
-
-
-def canonical_texture_name(path, kind):
-    base = re.sub(
-        r"(?i)(?:_?(?:BC|BaseColor|Albedo|Diffuse|MainTex|D|N|Normal|NormalMap|Bump|ORM|AORM|ChannelMap|M|Metallic|MetallicSmoothness|R|Roughness|AO|Occlusion|Emission))+$",
-        "",
-        path.stem,
-    ).strip(" _-")
-    if not base:
-        base = path.stem
-    mapping = {
-        "albedo": "albedo", "normal": "normal", "orm": "orm",
-        "metallic": "metallic", "roughness": "roughness",
-        "ao": "ao", "emission": "emission", "unknown": None,
-    }
-    return f"{base}_{mapping[kind]}.png" if mapping[kind] else f"{base}.png"
 
 
 def lod_rank(path):
@@ -94,23 +77,37 @@ def select_models(files, lod, keep_lod0):
     return list(dict.fromkeys(selected))
 
 
-def convert_model(src, dst, config, no_glb):
-    if no_glb or src.suffix.lower() == ".glb":
-        return src
+def _run_converter(src, dst, config):
+    """Convert one model with Blender or FBX2glTF; return True on success."""
     converter = config["BLENDER_EXE"]
     if converter and Path(converter).exists():
         result = subprocess.run([
             str(converter), "-b", "-P", str(Path(__file__).with_name("convert_to_glb.py")),
             "--", str(src), str(dst)
         ], capture_output=True, text=True)
-        if result.returncode == 0 and dst.exists():
-            return dst
-    elif config["FBX2GLTF_EXE"]:
-        dst2 = dst
-        result = subprocess.run([config["FBX2GLTF_EXE"], "-i", str(src), "-o", str(dst2)],
+        return result.returncode == 0 and dst.exists()
+    if config["FBX2GLTF_EXE"]:
+        result = subprocess.run([config["FBX2GLTF_EXE"], "-i", str(src), "-o", str(dst)],
                                 capture_output=True, text=True)
-        if result.returncode == 0 and dst2.exists():
-            return dst2
+        return result.returncode == 0 and dst.exists()
+    return False
+
+
+def convert_model(src, dst, config, no_glb):
+    if no_glb or src.suffix.lower() == ".glb":
+        return src
+    if len(str(dst)) < 250:
+        return dst if _run_converter(src, dst, config) else src
+    # Blender cannot write past MAX_PATH, so convert into a short temp folder
+    # inside the stage-3 root and move the GLB to its deep destination.
+    ensure_directory(dst.parent)
+    with tempfile.TemporaryDirectory(
+        prefix="unity_to_godot_glb_", dir=str(config["DIR_READY"])
+    ) as temp_dir:
+        temp_dst = Path(temp_dir) / dst.name
+        if _run_converter(src, temp_dst, config):
+            move_file(temp_dst, dst)
+            return dst
     return src
 
 
@@ -139,13 +136,43 @@ def flip_normal_green(image):
     return Image.merge("RGB", (red, green, blue))
 
 
-def repack_orm(maps):
-    # maps: metallic (RGBA or RGB), roughness, ao
-    return None
+def to_8bit(image):
+    """Scale 16/32-bit integer modes down to the 0..255 range before conversion."""
+    if image.mode in ("I", "I;16", "I;16L", "I;16B", "I;16N"):
+        source = image if image.mode == "I" else image.convert("I")
+        return source.point(lambda value: value * (255 / 65535)).convert("L")
+    return image
+
+
+def normalize_image_mode(image):
+    """Convert to 8-bit RGB/RGBA, preserving alpha only when it is usable."""
+    image = to_8bit(image)
+    has_alpha = "A" in image.getbands() or image.mode in ("LA", "La")
+    if not has_alpha and image.mode == "P" and "transparency" in image.info:
+        has_alpha = True
+    return image.convert("RGBA") if has_alpha else image.convert("RGB")
+
+
+def texture_pixel_limit(path, args):
+    category = classify_texture(path)[0]
+    if category == "architecture":
+        return getattr(args, "arch_limit", ARCH_TEXTURE_LIMIT)
+    return getattr(args, "prop_limit", PROP_TEXTURE_LIMIT)
+
+
+def resolve_texture_reference(value, guid_index):
+    """Map a Unity texture reference (``guid: <id>``) to its asset path."""
+    if "guid:" not in value:
+        return value
+    match = re.search(r"guid:\s*([0-9a-fA-F]+)", value)
+    if not match:
+        return value
+    guid = match.group(1)
+    return guid_index.get(guid, guid)
 
 
 def parse_unity_mat(path):
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = windows_long_path(path).read_text(encoding="utf-8", errors="replace")
     name_match = re.search(r"m_Name:\s*(.+)", text)
     name = name_match.group(1).strip() if name_match else path.stem
     properties = {}
@@ -169,25 +196,28 @@ def preview_sheet(textures, output_dir):
         sheet = Image.new("RGB", (cols * 256, rows * 256), (40, 40, 40))
         for i, path in enumerate(page_items):
             with Image.open(windows_long_path(path)) as im:
-                im = im.convert("RGB")
+                im = to_8bit(im).convert("RGB")
                 im.thumbnail((256, 256), Image.Resampling.LANCZOS)
                 x = (i % cols) * 256 + (256 - im.width) // 2
                 y = (i // cols) * 256
                 sheet.paste(im, (x, y))
         name = "preview_sheet.png" if page == 0 else f"preview_sheet_{page // 48 + 1:02d}.png"
-        sheet.save(output_dir / name)
+        with open(windows_long_path(output_dir / name), "wb") as handle:
+            sheet.save(handle, "PNG")
         sheets.append(output_dir / name)
     return sheets
 
 
 def optimize(source, config, args):
-    package_name = source.name
-    output = config["DIR_READY"] / package_name
+    original_name = source.name
+    folder_name = package_slug(original_name)
+    output = config["DIR_READY"] / folder_name
+    if path_exists(output):
+        remove_tree(output)
     models_dir = output / "models"
     textures_dir = output / "textures"
-    materials_dir = output / "materials"
     for d in (models_dir, textures_dir):
-        d.mkdir(parents=True, exist_ok=True)
+        ensure_directory(d)
 
     warnings = []
     source_files = [p for p in source.rglob("*") if p.is_file()]
@@ -195,41 +225,48 @@ def optimize(source, config, args):
                    and not re.match(r"(?i)^ucx_", p.name)]
     selected = select_models(model_files, args.lod, args.keep_lod0)
     model_records = []
+    used_model_names = set()
     for src in selected:
-        dst = unique_name(models_dir, src)
-        converted = convert_model(src, models_dir / f"{src.stem}.glb", config, args.no_glb)
-        if converted == src:
-            if src.suffix.lower() != ".glb":
-                dst = unique_name(models_dir, src)
-                dst.write_bytes(src.read_bytes())
-                final = dst
-                warnings.append(f"No Blender/FBX2glTF conversion available; kept FBX: {src.name}")
-            else:
-                final = unique_name(models_dir, src)
-                final.write_bytes(src.read_bytes())
+        if args.no_glb or src.suffix.lower() == ".glb":
+            target_name = unique_name(src.name, used_model_names)
+            dst = models_dir / target_name
+            windows_long_path(dst).write_bytes(windows_long_path(src).read_bytes())
+            final = dst
         else:
-            final = converted
-            dst = final
+            glb_name = unique_name(f"{src.stem}.glb", used_model_names)
+            glb_dst = models_dir / glb_name
+            converted = convert_model(src, glb_dst, config, False)
+            if converted == src:
+                target_name = unique_name(src.name, used_model_names)
+                dst = models_dir / target_name
+                windows_long_path(dst).write_bytes(windows_long_path(src).read_bytes())
+                final = dst
+                warnings.append(
+                    f"No Blender/FBX2glTF conversion available; kept original model: {src.name}"
+                )
+            else:
+                final = converted
         record = model_stats(final)
         record["lod"] = lod_rank(src)
-        record["file"] = str(final.relative_to(output)).replace("\\", "/")
+        record["source_file"] = str(src.relative_to(source)).replace("\\", "/")
+        record["file"] = f"models/{final.name}"
         model_records.append(record)
 
     texture_records = []
     total_saved = 0
     texture_outputs = []
-    for src in source_files:
-        if src.suffix.lower() not in TEXTURE_EXTS:
-            continue
+    used_texture_names = set()
+    texture_sources = sorted(
+        (p for p in source_files if p.suffix.lower() in TEXTURE_EXTS),
+        key=lambda p: p.relative_to(source).as_posix().lower(),
+    )
+
+    for src in texture_sources:
         try:
-            before = src.stat().st_size
+            before = file_size(src)
             with Image.open(windows_long_path(src)) as im:
-                im = im.convert("RGBA") if "A" in im.getbands() or im.mode in ("LA", "P") else im.convert("RGB")
-                category, limit = classify_texture(src)
-                if classify_texture(src)[0] == "architecture":
-                    limit = args.arch_limit if hasattr(args, "arch_limit") else 1024
-                else:
-                    limit = args.prop_limit if hasattr(args, "prop_limit") else 512
+                im = normalize_image_mode(im)
+                limit = texture_pixel_limit(src, args)
                 original = im.size
                 if max(im.size) > limit:
                     ratio = limit / max(im.size)
@@ -245,25 +282,21 @@ def optimize(source, config, args):
                 if kind == "normal" and not args.no_flip_normal_y:
                     im = flip_normal_green(im)
                     flipped = True
-                dest_name = canonical_texture_name(src, kind)
-                dest = textures_dir / dest_name
-                if dest.exists():
-                    digest = hashlib.sha1(str(src).encode("utf-8", "replace")).hexdigest()[:8]
-                    dest = textures_dir / f"{dest.stem}_{digest}.png"
-                im.save(dest, "PNG")
-            after = dest.stat().st_size
+                dest = textures_dir / unique_name(f"{src.stem}.png", used_texture_names)
+                with open(windows_long_path(dest), "wb") as handle:
+                    im.save(handle, "PNG")
+            after = file_size(dest)
             total_saved += max(0, before - after)
             texture_outputs.append(dest)
             texture_records.append({
                 "old_name": str(src.relative_to(source)).replace("\\", "/"),
-                "new_name": str(dest.relative_to(output)).replace("\\", "/"),
+                "new_name": f"textures/{dest.name}",
                 "resolution_original": list(original),
                 "resolution_target": list(target),
                 "disk_size_before": before,
                 "disk_size_after": after,
                 "map": kind,
                 "normal_green_flipped": flipped,
-                "orm_repacked": False,
             })
         except Exception as exc:
             warnings.append(f"Texture failed: {src.name}: {exc}")
@@ -277,12 +310,15 @@ def optimize(source, config, args):
         guid_index = json.loads(guid_file.read_text(encoding="utf-8"))
     for mat_file in source.rglob("*.mat"):
         name, props = parse_unity_mat(mat_file)
-        materials[name] = {k: guid_index.get(v.split("guid:")[-1].strip()) if "guid:" in v else v
-                           for k, v in props.items()}
+        materials[name] = {
+            key: resolve_texture_reference(value, guid_index)
+            for key, value in props.items()
+        }
 
     manifest = {
         "pipeline_version": PIPELINE_VERSION,
-        "source_name": package_name,
+        "source_name": original_name,
+        "folder_name": folder_name,
         "models": model_records,
         "textures": texture_records,
         "materials": materials,
@@ -290,9 +326,12 @@ def optimize(source, config, args):
         "disk_bytes_saved": total_saved,
         "warnings": warnings,
     }
-    (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    done = output / ".done"
-    done.write_text(json.dumps({"version": PIPELINE_VERSION}), encoding="utf-8")
+    windows_long_path(output / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    windows_long_path(output / ".done").write_text(
+        json.dumps({"version": PIPELINE_VERSION}), encoding="utf-8"
+    )
     return manifest, output
 
 
@@ -303,11 +342,12 @@ def main():
     parser.add_argument("--lod", type=int, default=1)
     parser.add_argument("--keep-lod0", action="store_true")
     parser.add_argument("--no-glb", action="store_true")
-    parser.add_argument("--emit-tres", action="store_true")
     parser.add_argument("--no-flip-normal-y", action="store_true")
-    parser.add_argument("--repack-orm", dest="repack_orm", action="store_true", default=True)
-    parser.add_argument("--no-repack-orm", dest="repack_orm", action="store_false")
     parser.add_argument("--pot", action="store_true")
+    parser.add_argument("--arch-limit", type=int, default=ARCH_TEXTURE_LIMIT,
+                        help="Max texture edge for architecture textures.")
+    parser.add_argument("--prop-limit", type=int, default=PROP_TEXTURE_LIMIT,
+                        help="Max texture edge for prop textures.")
     args = parser.parse_args()
     config = configure(args.root)
     manifest, output = optimize(Path(args.source), config, args)
