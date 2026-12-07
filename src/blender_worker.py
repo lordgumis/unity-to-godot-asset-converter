@@ -9,7 +9,7 @@ from mathutils import Vector
 
 # Blender does not reliably add the script directory to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import is_demo_scene_name
+from config import ARCH_TOKENS, is_demo_scene_name, tokenize_name
 
 
 def arguments_after_separator():
@@ -41,7 +41,7 @@ def is_auxiliary(obj):
 
 
 def lod_number(name):
-    match = re.search(r"(?i)_LOD[_-]?(\d+)(?:\D|$)", name)
+    match = re.search(r"(?i)(?:^|[^a-z0-9])lod[_-]?(\d+)", name)
     return int(match.group(1)) if match else None
 
 
@@ -99,13 +99,9 @@ def dimensions(objects):
 
 
 def category_limit(source, architecture_limit, prop_limit):
-    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(source))
-    tokens = set(re.findall(r"[a-z]+|[0-9]+", normalized.lower()))
-    architecture_tokens = {
-        "building", "buildings", "wall", "walls", "roof", "castle", "house",
-        "temple", "floor", "ground", "terrain", "landscape", "architecture",
-    }
-    return architecture_limit if tokens & architecture_tokens else prop_limit
+    if tokenize_name(str(source)) & ARCH_TOKENS:
+        return "architecture", architecture_limit
+    return "props", prop_limit
 
 
 def is_demo_scene(source):
@@ -221,9 +217,9 @@ def process(source, output, report_path, architecture_limit, prop_limit, demo_th
         base["rigged_or_animated"] = rigged
         size = max(dimensions(mesh_objects), default=0.0)
         if not rigged:
-            target = category_limit(source, architecture_limit, prop_limit)
+            category, target = category_limit(source, architecture_limit, prop_limit)
             base["target_triangle_limit"] = target
-            if target == prop_limit:
+            if category == "props":
                 base["scale_normalized"] = apply_static_scale(mesh_objects, size)
             if original_triangles > target:
                 mesh_objects = join_static_meshes(mesh_objects)
@@ -233,7 +229,7 @@ def process(source, output, report_path, architecture_limit, prop_limit, demo_th
                 )
                 base["decimate_applied"] = True
         elif mesh_objects:
-            base["target_triangle_limit"] = category_limit(
+            _, base["target_triangle_limit"] = category_limit(
                 source, architecture_limit, prop_limit
             )
         base["triangle_limit_met"] = (
